@@ -7,8 +7,10 @@
 
 | 文件 | 作用 |
 |---|---|
-| `index.html` | 全部内容（HTML + CSS + JS 内联），约 130 KB |
+| `index.html` | 全部内容（HTML + CSS + JS 内联），约 140 KB |
 | `vue.global.prod.js` | Vue 3 生产版运行时（本地化，替代原站的 unpkg CDN） |
+| `search-index.js` | 全文检索数据，由 `tools/build-search-index.mjs` 从页面本体抽取生成 |
+| `tools/build-search-index.mjs` | 索引生成脚本（开发用，需要 jsdom） |
 | `.nojekyll` | 告诉 GitHub Pages 跳过 Jekyll 处理，避免以 `_` 开头的文件被忽略 |
 | `README.md` | 本文件 |
 
@@ -18,7 +20,7 @@
 
 1. **Vue 本地化**：原站从 `unpkg.com` 加载 Vue，国内网络经常超时，而全部内容都由 Vue 渲染——CDN 一挂就是白屏。现在改为同目录加载，可断网使用。
 2. **哈希路由**：`#/chapter1` … `#/chapter7` 可直接分享、刷新不丢页、浏览器前进/后退可用；标签页标题随章节变化。
-3. **搜索增强**：命中词高亮；查询写入 `#/search?q=...`，刷新后结果还在。
+3. **搜索增强**：全文索引覆盖全部 54 个章节段落（含 v-for 渲染出的卡片），命中词高亮、显示上下文片段；查询写入 `#/search?q=...`，刷新后结果还在；索引未加载时自动回退到内置要点条目。
 4. **补全元信息**：`description`、Open Graph、favicon（内联 SVG）、`theme-color`。
 5. **打印样式**：`Ctrl+P` 输出白底黑字，隐藏侧边栏和顶栏，卡片不跨页断裂。
 6. **回到顶部**按钮（滚动 600px 后出现）。
@@ -59,6 +61,18 @@ python -m http.server 8000
 
 内容全部在 `index.html` 里：章节模板写在 `<main>` 中，卡片/规则数据写在 `<script>` 顶部的数组里
 （`navGroups`、`chapters`、`ztSixStrategies`、`allContent` 等）。改完 `git commit && git push`，Pages 会自动重建。
+
+### 改完内容记得重建搜索索引
+
+搜索数据在 `search-index.js`，它是从 `index.html` 抽出来的，不会自动更新：
+
+```bash
+npm i -D jsdom          # 只在本地生成索引时需要
+node tools/build-search-index.mjs
+```
+
+脚本会真实渲染每个章节（包括 tab 切换和 `v-for` 生成的卡片），输出 54 个段落块。
+控制台会打印块数与体积；改了正文却忘了重建，搜索结果就会落后于页面。
 
 ## 版权与免责
 

@@ -13,6 +13,7 @@
   <meta name="twitter:card" content="summary" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c0392b'/%3E%3Ccircle cx='32' cy='32' r='15' fill='none' stroke='%23fff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%23fff'/%3E%3C/svg%3E" />
   <script src="./vue.global.prod.js"></script>
+  <script src="./search-index.js"></script>
   <style>
     :root {
       --primary: #c0392b;
@@ -2638,7 +2639,8 @@
         </div>
         <div v-if="searchResults.length === 0" style="text-align:center;padding:60px 0;color:var(--text-muted)">
           <div style="font-size:40px;margin-bottom:12px">🔍</div>
-          <div>未找到相关内容，请尝试其他关键词</div>
+          <div>未找到相关内容</div>
+          <div style="margin-top:10px;font-size:13px;color:var(--text-dim)">试试「止损」「涨停」「复盘」「援军」「筹码」</div>
         </div>
       </template>
 
@@ -2902,22 +2904,79 @@ createApp({
 
     const searchResults = ref([]);
 
+    // 全文索引：由 tools/build-search-index.mjs 从页面本体抽取生成。
+    // 若 search-index.js 未加载，回退到内置的要点条目，保证搜索永远可用。
+    const CORPUS = (window.SEARCH_INDEX && window.SEARCH_INDEX.length)
+      ? window.SEARCH_INDEX
+      : allContent.map(it => ({
+          page: it.page,
+          chapter: it.chapter,
+          title: it.title,
+          text: it.title + ' ' + it.content + ' ' + it.keywords.join(' ')
+        }));
+
     function escHtml(s) {
       return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     }
     function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
+    function countHits(hay, needle) {
+      let n = 0;
+      let i = hay.indexOf(needle);
+      while (i !== -1 && n < 60) {
+        n += 1;
+        i = hay.indexOf(needle, i + needle.length);
+      }
+      return n;
+    }
+
+    function makeSnippet(text, terms, radius) {
+      const lower = text.toLowerCase();
+      let at = -1;
+      let hitLen = 0;
+      for (const t of terms) {
+        const i = lower.indexOf(t);
+        if (i !== -1 && (at === -1 || i < at)) {
+          at = i;
+          hitLen = t.length;
+        }
+      }
+      if (at === -1) return escHtml(text.slice(0, radius * 2)) + '…';
+      const start = Math.max(0, at - radius);
+      const end = Math.min(text.length, at + hitLen + radius);
+      const raw = (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+      const re = new RegExp('(' + terms.map(escRe).join('|') + ')', 'gi');
+      return escHtml(raw).replace(re, '<mark>$1</mark>');
+    }
+
     function runSearch(raw) {
       const q = String(raw || '').trim();
       if (!q) { searchResults.value = []; return; }
-      const test = new RegExp(escRe(q), 'i');
-      const mark = new RegExp(escRe(q), 'gi');
-      searchResults.value = allContent
-        .filter(it => test.test(it.title) || test.test(it.content) || it.keywords.some(k => test.test(k)))
-        .map(it => ({
-          id: it.id, title: it.title, chapter: it.chapter, page: it.page,
-          content: escHtml(it.content).replace(mark, m => '<mark>' + m + '</mark>')
-        }));
+
+      const terms = q.split(/\s+/).filter(Boolean).map(t => t.toLowerCase());
+      const hits = [];
+
+      for (const item of CORPUS) {
+        const title = String(item.title || '').toLowerCase();
+        const hay = title + ' ' + String(item.text || '').toLowerCase();
+        let score = 0;
+        let matched = true;
+        for (const t of terms) {
+          const n = countHits(hay, t);
+          if (!n) { matched = false; break; }
+          score += n + (title.includes(t) ? 30 : 0);
+        }
+        if (matched) hits.push({ item, score });
+      }
+
+      hits.sort((a, b) => b.score - a.score);
+      searchResults.value = hits.slice(0, 40).map((h, i) => ({
+        id: i,
+        title: h.item.title,
+        chapter: h.item.chapter,
+        page: h.item.page,
+        content: makeSnippet(h.item.text, terms, 45)
+      }));
     }
 
     function handleSearch() {
